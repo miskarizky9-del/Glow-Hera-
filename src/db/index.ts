@@ -9,26 +9,37 @@ declare global {
 export const createPool = () => {
   if (!global._postgresPool) {
     const databaseUrl = process.env['DATABASE_URL'];
+    const sharedPoolOptions = {
+      max: 10,
+      idleTimeoutMillis: 30000,
+      connectionTimeoutMillis: 15000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10000,
+    };
+
     global._postgresPool = databaseUrl
       ? new Pool({
+          ...sharedPoolOptions,
           connectionString: databaseUrl,
           ssl: databaseUrl.includes('localhost') || databaseUrl.includes('127.0.0.1')
             ? false
             : { rejectUnauthorized: false },
-          max: 10,
-          connectionTimeoutMillis: 15000,
         })
       : new Pool({
+          ...sharedPoolOptions,
           host: process.env['SQL_HOST'],
           user: process.env['SQL_USER'],
           password: process.env['SQL_PASSWORD'],
           database: process.env['SQL_DB_NAME'],
-          max: 10,
-          connectionTimeoutMillis: 15000,
         });
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('Connection terminated unexpectedly') || msg.includes('ECONNRESET')) {
+        console.warn('Idle SQL connection closed by database; pool will reconnect on next query.');
+        return;
+      }
+      console.error('SQL pool error:', msg);
     });
   }
   return global._postgresPool;
